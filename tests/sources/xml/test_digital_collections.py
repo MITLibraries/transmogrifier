@@ -145,6 +145,65 @@ def test_get_publishers_transforms_correctly_if_fields_missing():
     assert DigitalCollections.get_publishers(source_record) is None
 
 
+def test_get_related_items_includes_archivesspace_description_url():
+    source_record = create_digital_collections_source_record_stub("""
+        <dim:field mdschema="dc" element="description">
+        https://archivesspace.mit.edu/repositories/2/archival_objects/123</dim:field>
+        <dim:field mdschema="dc" element="relation" qualifier="uri"
+        >https://example.com/related</dim:field>
+        """)
+    assert DigitalCollections.get_related_items(source_record) == [
+        timdex.RelatedItem(
+            uri="https://example.com/related", relationship="Not specified"
+        ),
+        timdex.RelatedItem(
+            uri="https://archivesspace.mit.edu/repositories/2/archival_objects/123",
+            relationship="ispartof",
+        ),
+    ]
+
+
+def test_get_related_items_extracts_archivesspace_url_within_description():
+    source_record = create_digital_collections_source_record_stub("""
+        <dim:field mdschema="dc" element="description">
+        See https://archivesspace.mit.edu/repositories/2/archival_objects/123 for more.
+        </dim:field>
+        """)
+    assert DigitalCollections.get_related_items(source_record) == [
+        timdex.RelatedItem(
+            uri="https://archivesspace.mit.edu/repositories/2/archival_objects/123",
+            relationship="ispartof",
+        ),
+    ]
+
+
+def test_get_related_items_ignores_non_archivesspace_and_qualified_descriptions():
+    source_record = create_digital_collections_source_record_stub("""
+        <dim:field mdschema="dc" element="description">exterior</dim:field>
+        <dim:field mdschema="dc" element="description" qualifier="provenance">
+        https://archivesspace.mit.edu/repositories/2/archival_objects/123</dim:field>
+        """)
+    assert DigitalCollections.get_related_items(source_record) is None
+
+
+def test_get_summary_excludes_archivesspace_urls():
+    source_record = create_digital_collections_source_record_stub("""
+        <dim:field mdschema="dc" element="description">
+        https://archivesspace.mit.edu/repositories/2/archival_objects/123</dim:field>
+        <dim:field mdschema="dc" element="description">exterior</dim:field>
+        """)
+    assert DigitalCollections.get_summary(source_record) == ["exterior"]
+
+
+def test_get_summary_excludes_archivesspace_url_within_description():
+    source_record = create_digital_collections_source_record_stub("""
+        <dim:field mdschema="dc" element="description">
+        See https://archivesspace.mit.edu/repositories/2/archival_objects/123</dim:field>
+        <dim:field mdschema="dc" element="description">exterior</dim:field>
+        """)
+    assert DigitalCollections.get_summary(source_record) == ["exterior"]
+
+
 def test_get_subjects_success():
     source_record = create_digital_collections_source_record_stub("""
         <dim:field mdschema="dc" element="subject" qualifier="lcsh"
