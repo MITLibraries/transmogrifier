@@ -1,9 +1,13 @@
+import re
 from collections import defaultdict
 
 from bs4 import Tag  # type: ignore[import-untyped]
 
 import transmogrifier.models as timdex
 from transmogrifier.sources.xml.dspace_dim import DspaceDim
+
+ARCHIVAL_OBJECT_URL_PREFIX = "https://archivesspace.mit.edu/repositories/"
+ARCHIVAL_OBJECT_URL_PATTERN = re.compile(rf"{re.escape(ARCHIVAL_OBJECT_URL_PREFIX)}\S*")
 
 
 class DigitalCollections(DspaceDim):
@@ -63,6 +67,34 @@ class DigitalCollections(DspaceDim):
         ] or None
 
     @classmethod
+    def get_related_items(cls, source_record: Tag) -> list[timdex.RelatedItem] | None:
+        """Return related items, including ArchivesSpace URLs from dc.description.
+
+        Unqualified dc.description fields containing an ArchivesSpace archival object
+        URL are mapped to related items instead of the summary.
+        """
+        related_items = super().get_related_items(source_record) or []
+        for description in cls._get_unqualified_archivesspace_descriptions(source_record):
+            match = ARCHIVAL_OBJECT_URL_PATTERN.search(str(description.string))
+            if match:
+                related_items.append(
+                    timdex.RelatedItem(uri=match.group(0), relationship="ispartof")
+                )
+        return related_items or None
+
+    @classmethod
+    def _get_unqualified_archivesspace_descriptions(cls, source_record: Tag) -> list[Tag]:
+        """Return unqualified dc.description fields containing ArchivesSpace URLs."""
+        return [
+            description
+            for description in source_record.find_all(
+                "dim:field", element="description", string=True
+            )
+            if not description.get("qualifier")
+            and ARCHIVAL_OBJECT_URL_PREFIX in str(description.string)
+        ]
+
+    @classmethod
     def get_subjects(cls, source_record: Tag) -> list[timdex.Subject] | None:
         subjects_dict: defaultdict[str, list[str]] = defaultdict(list)
 
@@ -91,11 +123,15 @@ class DigitalCollections(DspaceDim):
 
         According to the stakeholder-approved metadata mapping, only the dc.description
         fields with no qualifier or with the qualifier "abstract" are included.
+        Unqualified descriptions that are ArchivesSpace URLs are excluded, as they are
+        mapped to related items.
         """
+        archivesspace = cls._get_unqualified_archivesspace_descriptions(source_record)
         return [
             str(description.string)
             for description in source_record.find_all(
                 "dim:field", element="description", string=True
             )
             if description.get("qualifier") in (None, "abstract")
+            and not any(description is item for item in archivesspace)
         ] or None
