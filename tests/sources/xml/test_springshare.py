@@ -187,30 +187,71 @@ def test_get_source_link_raises_skipped_record_event_if_required_fields_blank():
     with pytest.raises(
         SkippedRecordEvent,
         match=(
-            r"Record skipped because 'source_link' could not be derived. "
-            r"The 'identifier' was either missing from the header element or blank."
+            r"Record skipped because 'source_link' could not be derived: "
+            r"blank dc:identifier in metadata."
         ),
     ):
         springshare.get_source_link(source_record)
 
 
 def test_get_source_link_raises_skipped_record_event_if_required_fields_missing():
-    source_record = create_oaidc_source_record_stub(
-        metadata_insert=(
-            """
-            <dc:identifier></dc:identifier>
-            """
-        )
-    )
+    source_record = create_oaidc_source_record_stub()
     springshare = SpringshareOaiDc("libguides", iter(source_record))
     with pytest.raises(
         SkippedRecordEvent,
         match=(
-            r"Record skipped because 'source_link' could not be derived. "
-            r"The 'identifier' was either missing from the header element or blank."
+            r"Record skipped because 'source_link' could not be derived: "
+            r"missing dc:identifier in metadata."
         ),
     ):
         springshare.get_source_link(source_record)
+
+
+@pytest.mark.parametrize(
+    ("metadata_insert", "reason"),
+    [
+        ("", "missing dc:identifier"),
+        ("<dc:identifier/>", "blank dc:identifier"),
+        ("<dc:identifier>   </dc:identifier>", "blank dc:identifier"),
+    ],
+)
+def test_identifier_diagnostics_distinguish_missing_and_blank(
+    metadata_insert, reason, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    record = create_oaidc_source_record_stub(
+        header_insert="<identifier>oai:libguides.com:guides/123</identifier>",
+        metadata_insert=metadata_insert,
+    )
+    transformer = SpringshareOaiDc("libguides", iter(()))
+
+    assert transformer.get_links(record) is None
+    assert (
+        f"Record ID guides/123 has links that cannot be generated: {reason}"
+        in caplog.text
+    )
+    with pytest.raises(SkippedRecordEvent, match=reason):
+        transformer.get_source_link(record)
+
+
+def test_identifier_ignores_blank_values_before_valid_url():
+    record = create_oaidc_source_record_stub(
+        header_insert="<identifier>oai:libguides.com:guides/123</identifier>",
+        metadata_insert=(
+            "<dc:identifier> </dc:identifier>"
+            "<dc:identifier> https://example.org/resource </dc:identifier>"
+        ),
+    )
+    transformer = SpringshareOaiDc("libguides", iter(()))
+
+    assert transformer.get_links(record) == [
+        timdex.Link(
+            kind="LibGuide URL",
+            text="LibGuide URL",
+            url="https://example.org/resource",
+        )
+    ]
+    assert transformer.get_source_link(record) == "https://example.org/resource"
 
 
 ####################################
