@@ -52,6 +52,17 @@ class SpringshareOaiDc(OaiDc):
                 )
         return dates or None
 
+    @staticmethod
+    def _get_identifier(source_record: Tag) -> tuple[str | None, str | None]:
+        """Return the first non-blank metadata identifier or a diagnostic."""
+        identifiers = source_record.find_all("dc:identifier")
+        for identifier in identifiers:
+            if identifier.string is not None and (
+                value := str(identifier.string).strip()
+            ):
+                return value, None
+        return None, "blank dc:identifier" if identifiers else "missing dc:identifier"
+
     def get_links(self, source_record: Tag) -> list[timdex.Link] | None:
         """
         Overrides OaiDc's default get_links() logic for Springshare records.
@@ -61,19 +72,21 @@ class SpringshareOaiDc(OaiDc):
         """
         links = []
         source_record_id = self.get_source_record_id(source_record)
-        if identifier := source_record.find("dc:identifier", string=True):
+        identifier, reason = self._get_identifier(source_record)
+        if identifier is not None:
             singular_source_name = self.source_name.rstrip("s")
             links.append(
                 timdex.Link(
                     kind=f"{singular_source_name} URL",
                     text=f"{singular_source_name} URL",
-                    url=str(identifier.string),
+                    url=identifier,
                 )
             )
         else:
             logger.debug(
-                "Record ID %s has links that cannot be generated: missing dc:identifier",
+                "Record ID %s has links that cannot be generated: %s",
                 source_record_id,
+                reason,
             )
         return links or None
 
@@ -103,10 +116,11 @@ class SpringshareOaiDc(OaiDc):
         Args:
             source_record: A BeautifulSoup Tag representing a single OAI DC record in XML.
         """
-        if source_link := source_record.find("dc:identifier", string=True):
-            return str(source_link.string)
+        source_link, reason = self._get_identifier(source_record)
+        if source_link is not None:
+            return source_link
         message = (
-            "Record skipped because 'source_link' could not be derived. "
-            "The 'identifier' was either missing from the header element or blank."
+            "Record skipped because 'source_link' could not be derived: "
+            f"{reason} in metadata."
         )
         raise SkippedRecordEvent(message)
